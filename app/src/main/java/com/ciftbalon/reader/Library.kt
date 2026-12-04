@@ -8,8 +8,9 @@ import java.util.Locale
 object Library {
     data class Entry(val name: String, val uri: Uri)
 
-    private val EXTS = setOf("cbz", "cbr", "zip", "rar")
+    private val EXTS = setOf("cbz", "cbr", "zip", "rar", "pdf")
     private val MIMES = setOf(
+        "application/pdf",
         "application/vnd.comicbook+zip", "application/vnd.comicbook-rar", "application/x-cbz",
         "application/x-cbr", "application/zip", "application/x-zip-compressed",
         "application/vnd.rar", "application/x-rar-compressed",
@@ -77,7 +78,11 @@ object Library {
  *   "Batman 001.cbz"  ↔  "Batman 001 [TR].cbz", "Batman 001 - Türkçe.cbz", "TR_Batman 001.cbz" ...
  */
 object Pairing {
-    private val EXT = Regex("\\.(cbz|cbr|zip|rar)$", RegexOption.IGNORE_CASE)
+    private val EXT = Regex("\\.(cbz|cbr|zip|rar|pdf)$", RegexOption.IGNORE_CASE)
+    private val EN_TAG = Regex("\\s*[\\[(](en|eng|english)[\\])]", RegexOption.IGNORE_CASE)
+
+    /** Ekranda gösterilecek ad: uzantı ve [EN] etiketi olmadan. */
+    fun display(name: String) = name.replace(EXT, "").replace(EN_TAG, "").trim()
     private val TR = Regex("(^|[\\s._\\-\\[(])(tr|türkçe|turkce|turkish)(?=[\\s._\\-\\])]|$)", RegexOption.IGNORE_CASE)
     private val EN = Regex("(^|[\\s._\\-\\[(])(en|eng|english|ingilizce|i̇ngilizce)(?=[\\s._\\-\\])]|$)", RegexOption.IGNORE_CASE)
     private val NON_ALNUM = Regex("[^\\p{L}\\p{N}]+")

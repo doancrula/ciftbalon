@@ -1,5 +1,6 @@
 package com.ciftbalon.reader
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -15,53 +16,64 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
+import android.view.animation.DecelerateInterpolator
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Sayfayı gösterir. Dokunma bölgeleri (sol %30 geri, sağ %30 ileri, orta menü),
- * iki parmakla / çift dokunarak yakınlaştırma, kaydırma ve
- * BASILI TUTUNCA balonun öbür dildeki halini gösterme.
+ * Sayfa görüntüleyici (CDisplay tarzı):
+ * - Dokunma bölgeleri: kenarlar sayfa çevirir, orta menüyü açar (sağdan sola modda ters).
+ * - Sığdırma: sayfa / genişlik / yükseklik; genişlikte önce aşağı kaydırır sonra çevirir.
+ * - Panel modu: her dokunuşta sıradaki panele yakınlaşır.
+ * - Basılı tut: Türkçe sayfa ya da sadece balonun Türkçesi.
  */
 class ComicPageView(context: Context) : View(context) {
+
+    enum class Fit { PAGE, WIDTH, HEIGHT }
 
     interface Listener {
         fun onNextPage()
         fun onPrevPage()
         fun onToggleUi()
-        fun onNoTranslation()
+        /** Türkçe sayfa gösterilmeye başladı (istatistik için). */
+        fun onPeek()
+        /** Basılı tutma bitti: seçilen balonun alanı (İngilizce koordinatlarda). */
+        fun onRegionPicked(region: RectF, hadTranslation: Boolean)
     }
 
     var listener: Listener? = null
 
-    var fitWidth = false
-        set(value) {
-            field = value
-            userMatrix.reset()
-            computeBase()
-            clamp()
-            invalidate()
-        }
+    var fit = Fit.PAGE
+        set(value) { field = value; relayout() }
 
-    /** true ise tüm sayfa Türkçe gösterilir; basılı tutunca İngilizcesi görünür. */
     var showTurkish = false
-        set(value) {
-            field = value
-            invalidate()
-        }
+        set(value) { field = value; invalidate() }
 
-    /** true: basılı tutunca TÜM sayfa öbür dilde görünür. false: sadece parmağın altındaki balon. */
+    /** true: basılı tutunca TÜM sayfa öbür dilde. false: sadece balon. */
     var revealWholePage = true
 
+    /** Manga: sağdan sola okuma. */
+    var rtl = false
+        set(value) { field = value; panelIndex = 0; relayout() }
+
+    var panelMode = false
+        set(value) { field = value; panelIndex = 0; relayout() }
+
+    /** Defter/çeviri kartı açıkken balonu çerçeveyle göster. */
+    var highlight: RectF? = null
+        set(value) { field = value; invalidate() }
+
     private var page: PageData? = null
+    private var panelIndex = 0
     private val baseMatrix = Matrix()
     private val userMatrix = Matrix()
     private val drawMatrix = Matrix()
     private val inverse = Matrix()
     private val pageMatrix = Matrix()
     private val maskMatrix = Matrix()
+    private val tmpMatrix = Matrix()
     private val layerRect = RectF()
     private val contentR = RectF()
     private val pts = FloatArray(2)
@@ -74,6 +86,7 @@ class ComicPageView(context: Context) : View(context) {
     private var lastDetectX = 0f
     private var lastDetectY = 0f
     private var scaling = false
+    private var anim: ValueAnimator? = null
 
     private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     private val maskPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG).apply {
@@ -90,71 +103,172 @@ class ComicPageView(context: Context) : View(context) {
         textAlign = Paint.Align.CENTER
     }
 
+    fun currentPage() = page
+
     fun setPage(p: PageData?, startAtEnd: Boolean) {
+        anim?.cancel()
         page = p
         reveal = null
         revealing = false
+        highlight = null
+        panelIndex = if (startAtEnd) Int.MAX_VALUE else 0
+        relayout(startAtEnd)
+    }
+
+    private fun relayout(atEnd: Boolean = false) {
+        anim?.cancel()
         userMatrix.reset()
         computeBase()
-        if (startAtEnd && p != null) {
-            val r = contentRect()
-            if (r.bottom > height) userMatrix.postTranslate(0f, height - r.bottom)
+        val pn = panels()
+        if (pn.isNotEmpty()) {
+            panelIndex = panelIndex.coerceIn(0, pn.size - 1)
+            zoomToPanel(false)
+        } else {
+            alignStart(atEnd)
         }
-        clamp()
         invalidate()
     }
 
-    // ---------- Sayfa çevirme (CDisplay gibi: genişliğe sığdırmada önce aşağı kaydırır) ----------
+    private fun panels(): List<RectF> {
+        val p = page ?: return emptyList()
+        if (!panelMode) return emptyList()
+        return p.panels(rtl)
+    }
+
+    // ---------- Sayfa çevirme ----------
 
     fun pageForward() {
-        val r = contentRect()
-        if (r.bottom > height + 2) {
-            userMatrix.postTranslate(0f, -min(height * 0.85f, r.bottom - height))
-            clamp(); invalidate()
-        } else listener?.onNextPage()
+        val pn = panels()
+        if (pn.isNotEmpty()) {
+            if (panelIndex < pn.size - 1) { panelIndex++; zoomToPanel(true) } else listener?.onNextPage()
+            return
+        }
+        val r = contentRect(userMatrix)
+        when {
+            r.bottom > height + 2 -> animateBy(0f, -min(height * 0.85f, r.bottom - height))
+            !rtl && r.right > width + 2 -> animateBy(-min(width * 0.85f, r.right - width), -r.top)
+            rtl && r.left < -2 -> animateBy(min(width * 0.85f, -r.left), -r.top)
+            else -> listener?.onNextPage()
+        }
     }
 
     fun pageBackward() {
-        val r = contentRect()
-        if (r.top < -2) {
-            userMatrix.postTranslate(0f, min(height * 0.85f, -r.top))
-            clamp(); invalidate()
-        } else listener?.onPrevPage()
+        val pn = panels()
+        if (pn.isNotEmpty()) {
+            if (panelIndex > 0) { panelIndex--; zoomToPanel(true) } else listener?.onPrevPage()
+            return
+        }
+        val r = contentRect(userMatrix)
+        when {
+            r.top < -2 -> animateBy(0f, min(height * 0.85f, -r.top))
+            !rtl && r.left < -2 -> animateBy(min(width * 0.85f, -r.left), height - r.bottom)
+            rtl && r.right > width + 2 -> animateBy(-min(width * 0.85f, r.right - width), height - r.bottom)
+            else -> listener?.onPrevPage()
+        }
+    }
+
+    /** Yeni sayfada başlangıç konumu: üst + (soldan sağa ise sol, sağdan sola ise sağ) kenar. */
+    private fun alignStart(atEnd: Boolean) {
+        clampMatrix(userMatrix)
+        val r = contentRect(userMatrix)
+        var dx = 0f
+        var dy = 0f
+        if (r.height() > height) dy = if (atEnd) height - r.bottom else -r.top
+        if (r.width() > width) {
+            val wantLeft = (!rtl && !atEnd) || (rtl && atEnd)
+            dx = if (wantLeft) -r.left else width - r.right
+        }
+        userMatrix.postTranslate(dx, dy)
+        clampMatrix(userMatrix)
+    }
+
+    private fun zoomToPanel(animate: Boolean) {
+        val pn = panels()
+        if (pn.isEmpty() || width == 0) return
+        val panel = pn[panelIndex.coerceIn(0, pn.size - 1)]
+        layerRect.set(panel)
+        baseMatrix.mapRect(layerRect)
+        val s = (min(width / layerRect.width(), height / layerRect.height()) * 0.96f).coerceIn(1f, 6f)
+        val target = Matrix()
+        target.setScale(s, s)
+        target.postTranslate(width / 2f - layerRect.centerX() * s, height / 2f - layerRect.centerY() * s)
+        clampMatrix(target)
+        if (animate) animateUserTo(target) else { userMatrix.set(target); invalidate() }
+    }
+
+    private fun animateBy(dx: Float, dy: Float) {
+        val target = Matrix(userMatrix)
+        target.postTranslate(dx, dy)
+        clampMatrix(target)
+        animateUserTo(target)
+    }
+
+    private fun animateUserTo(target: Matrix) {
+        anim?.cancel()
+        val from = FloatArray(9).also { userMatrix.getValues(it) }
+        val to = FloatArray(9).also { target.getValues(it) }
+        val cur = FloatArray(9)
+        anim = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 230
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { a ->
+                val t = a.animatedValue as Float
+                for (k in 0..8) cur[k] = from[k] + (to[k] - from[k]) * t
+                userMatrix.setValues(cur)
+                invalidate()
+            }
+            start()
+        }
     }
 
     // ---------- Dokunma ----------
 
     private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
-        override fun onDown(e: MotionEvent) = true
+        override fun onDown(e: MotionEvent): Boolean {
+            anim?.cancel()
+            return true
+        }
 
         override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
             val f = e.x / width
+            val leftZone = f < 0.3f
+            val rightZone = f > 0.7f
             when {
-                f < 0.3f -> pageBackward()
-                f > 0.7f -> pageForward()
+                leftZone -> if (rtl) pageForward() else pageBackward()
+                rightZone -> if (rtl) pageBackward() else pageForward()
                 else -> listener?.onToggleUi()
             }
             return true
         }
 
         override fun onDoubleTap(e: MotionEvent): Boolean {
-            if (currentScale() > 1.05f) userMatrix.reset() else userMatrix.postScale(2.5f, 2.5f, e.x, e.y)
-            clamp(); invalidate()
+            if (currentScale() > 1.05f) {
+                val t = Matrix()
+                clampMatrix(t)
+                animateUserTo(t)
+            } else {
+                val t = Matrix(userMatrix)
+                t.postScale(2.5f, 2.5f, e.x, e.y)
+                clampMatrix(t)
+                animateUserTo(t)
+            }
             return true
         }
 
         override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
             if (scaling) return true
             userMatrix.postTranslate(-dx, -dy)
-            clamp(); invalidate()
+            clampMatrix(userMatrix)
+            invalidate()
             return true
         }
 
         override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
             if (scaling) return false
-            val canPanX = contentRect().width() > width + 1
+            val canPanX = contentRect(userMatrix).width() > width + 1
             if (!canPanX && abs(vx) > 1.5f * abs(vy) && abs(vx) > 600) {
-                if (vx < 0) listener?.onNextPage() else listener?.onPrevPage()
+                val swipeLeft = vx < 0
+                if (swipeLeft != rtl) listener?.onNextPage() else listener?.onPrevPage()
             }
             return true
         }
@@ -165,6 +279,7 @@ class ComicPageView(context: Context) : View(context) {
     private val scaler = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScaleBegin(d: ScaleGestureDetector): Boolean {
             scaling = true
+            anim?.cancel()
             return true
         }
 
@@ -173,7 +288,8 @@ class ComicPageView(context: Context) : View(context) {
             val target = (cur * d.scaleFactor).coerceIn(1f, 6f)
             val f = target / cur
             userMatrix.postScale(f, f, d.focusX, d.focusY)
-            clamp(); invalidate()
+            clampMatrix(userMatrix)
+            invalidate()
             return true
         }
 
@@ -199,24 +315,27 @@ class ComicPageView(context: Context) : View(context) {
 
     private fun startReveal(x: Float, y: Float) {
         val p = page ?: return
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        detectAt(p, x, y)
         if (p.tr == null) {
-            listener?.onNoTranslation()
+            // Türkçe sayfa yok: balonu işaretle, yazı tanıma + çeviri için bildir
+            val r = reveal?.bounds(p)
+            reveal = null
+            if (r != null) listener?.onRegionPicked(r, false)
             return
         }
         revealing = true
-        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         parent?.requestDisallowInterceptTouchEvent(true)
-        if (revealWholePage) invalidate() else detectAt(p, x, y)
+        listener?.onPeek()
+        invalidate()
     }
 
     private fun moveReveal(x: Float, y: Float) {
-        if (revealWholePage) return
         val p = page ?: return
         val cur = reveal
         toBitmap(x, y)
         if (cur is Reveal.Balloon && cur.contains(p, pts[0], pts[1])) return
         if (hypot(x - lastDetectX, y - lastDetectY) < 10 * density) {
-            // Mercek parmağı takip etsin ama tespiti her pikselde tekrar yapmayalım
             if (cur is Reveal.Lens) {
                 reveal = Reveal.Lens(pts[0], pts[1], cur.radius)
                 invalidate()
@@ -235,12 +354,14 @@ class ComicPageView(context: Context) : View(context) {
     }
 
     private fun endReveal() {
+        val p = page
+        val r = if (p != null) reveal?.bounds(p) else null
         revealing = false
         reveal = null
         invalidate()
+        if (r != null) listener?.onRegionPicked(r, true)
     }
 
-    /** Ekran noktasını İngilizce bitmap koordinatına çevirir (sonuç [pts] içinde). */
     private fun toBitmap(x: Float, y: Float) {
         updateDraw()
         drawMatrix.invert(inverse)
@@ -257,13 +378,18 @@ class ComicPageView(context: Context) : View(context) {
             return
         }
         updateDraw()
-        // Basılı tutarken tüm sayfa modunda: sadece diğer dili çiz
         val swapWhole = revealing && revealWholePage && p.tr != null
         val showTr = if (swapWhole) !showTurkish else showTurkish
         val base = if (showTr && p.tr != null) p.tr else p.en
         drawPage(c, p, base)
-        if (swapWhole) return
 
+        highlight?.let {
+            layerRect.set(it)
+            drawMatrix.mapRect(layerRect)
+            c.drawRoundRect(layerRect, 12 * density, 12 * density, ringPaint)
+        }
+
+        if (swapWhole) return
         val rv = reveal ?: return
         if (!revealing) return
         val over = (if (showTurkish) p.en else p.tr) ?: return
@@ -283,7 +409,6 @@ class ComicPageView(context: Context) : View(context) {
                 c.drawCircle(pts[0], pts[1], r, ringPaint)
             }
             is Reveal.Balloon -> {
-                // maske (küçük ölçek) → İngilizce bitmap → ekran
                 maskMatrix.setScale(p.en.width / p.ww.toFloat(), p.en.height / p.wh.toFloat())
                 maskMatrix.preTranslate(rv.left.toFloat(), rv.top.toFloat())
                 maskMatrix.postConcat(drawMatrix)
@@ -299,7 +424,6 @@ class ComicPageView(context: Context) : View(context) {
         }
     }
 
-    /** Türkçe sayfa farklı çözünürlükte olsa bile İngilizce sayfanın üstüne birebir oturtulur. */
     private fun drawPage(c: Canvas, p: PageData, bmp: Bitmap) {
         pageMatrix.setScale(p.en.width / bmp.width.toFloat(), p.en.height / bmp.height.toFloat())
         pageMatrix.postConcat(drawMatrix)
@@ -309,8 +433,7 @@ class ComicPageView(context: Context) : View(context) {
     // ---------- Matris yardımcıları ----------
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        computeBase()
-        clamp()
+        relayout()
     }
 
     private fun computeBase() {
@@ -318,9 +441,13 @@ class ComicPageView(context: Context) : View(context) {
         if (width == 0 || height == 0) return
         val bw = p.en.width.toFloat()
         val bh = p.en.height.toFloat()
-        val s = if (fitWidth) width / bw else min(width / bw, height / bh)
+        val s = when (fit) {
+            Fit.PAGE -> min(width / bw, height / bh)
+            Fit.WIDTH -> width / bw
+            Fit.HEIGHT -> height / bh
+        }
         baseMatrix.setScale(s, s)
-        baseMatrix.postTranslate((width - bw * s) / 2f, max(0f, (height - bh * s) / 2f))
+        baseMatrix.postTranslate((width - bw * s) / 2f, (height - bh * s) / 2f)
     }
 
     private fun updateDraw() {
@@ -328,11 +455,12 @@ class ComicPageView(context: Context) : View(context) {
         drawMatrix.postConcat(userMatrix)
     }
 
-    private fun contentRect(): RectF {
+    private fun contentRect(user: Matrix): RectF {
         val p = page ?: return contentR.apply { setEmpty() }
-        updateDraw()
+        tmpMatrix.set(baseMatrix)
+        tmpMatrix.postConcat(user)
         contentR.set(0f, 0f, p.en.width.toFloat(), p.en.height.toFloat())
-        drawMatrix.mapRect(contentR)
+        tmpMatrix.mapRect(contentR)
         return contentR
     }
 
@@ -341,9 +469,10 @@ class ComicPageView(context: Context) : View(context) {
         return values[Matrix.MSCALE_X]
     }
 
-    private fun clamp() {
+    /** Sayfanın ekranda boşluk bırakmamasını / ortalanmasını sağlar. */
+    private fun clampMatrix(m: Matrix) {
         if (page == null || width == 0) return
-        val r = contentRect()
+        val r = contentRect(m)
         val dx = when {
             r.width() <= width -> (width - r.width()) / 2f - r.left
             r.left > 0 -> -r.left
@@ -356,7 +485,6 @@ class ComicPageView(context: Context) : View(context) {
             r.bottom < height -> height - r.bottom
             else -> 0f
         }
-        userMatrix.postTranslate(dx, dy)
-        updateDraw()
+        m.postTranslate(dx, dy)
     }
 }

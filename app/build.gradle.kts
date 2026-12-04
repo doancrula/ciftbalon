@@ -11,8 +11,8 @@ android {
         applicationId = "com.ciftbalon.reader"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = 2
+        versionName = "0.2"
     }
 
     buildTypes {
@@ -38,4 +38,8 @@ android {
 dependencies {
     // CBR (RAR4) desteği
     implementation("com.github.junrar:junrar:7.5.5")
+    // Telefonda çalışan yazı tanıma (balondaki İngilizce metni okumak için)
+    implementation("com.google.mlkit:text-recognition:16.0.1")
+    // Telefonda çalışan İngilizce→Türkçe çeviri (model ilk kullanımda bir kez iner)
+    implementation("com.google.mlkit:translate:17.0.3")
 }

@@ -1,6 +1,7 @@
 package com.ciftbalon.reader
 
 import android.graphics.Bitmap
+import android.graphics.RectF
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -14,6 +15,22 @@ class PageData(
     val ww: Int,
     val wh: Int,
 ) {
+    private var panelCache: List<RectF>? = null
+    private var panelCacheRtl = false
+
+    /** Sayfadaki paneller, okuma sırasıyla (İngilizce bitmap koordinatlarında). */
+    fun panels(rtl: Boolean): List<RectF> {
+        panelCache?.let { if (panelCacheRtl == rtl) return it }
+        val sx = en.width / ww.toFloat()
+        val sy = en.height / wh.toFloat()
+        val list = PanelDetector.detect(luma, ww, wh, rtl).map {
+            RectF(it.left * sx, it.top * sy, it.right * sx, it.bottom * sy)
+        }
+        panelCache = list
+        panelCacheRtl = rtl
+        return list
+    }
+
     companion object {
         private const val WORK_SIDE = 1000f
 
@@ -44,10 +61,24 @@ sealed class Reveal {
             if (x < 0 || y < 0 || x >= mask.width || y >= mask.height) return false
             return (mask.getPixel(x, y) ushr 24) > 0
         }
+
+        override fun bounds(p: PageData): RectF {
+            val sx = p.en.width / p.ww.toFloat()
+            val sy = p.en.height / p.wh.toFloat()
+            return RectF(left * sx, top * sy, (left + mask.width) * sx, (top + mask.height) * sy)
+        }
     }
 
     /** Balon bulunamazsa parmağın etrafında yuvarlak bir "büyüteç". */
-    class Lens(val x: Float, val y: Float, val radius: Float) : Reveal()
+    class Lens(val x: Float, val y: Float, val radius: Float) : Reveal() {
+        override fun bounds(p: PageData) = RectF(
+            max(0f, x - radius), max(0f, y - radius),
+            min(p.en.width.toFloat(), x + radius), min(p.en.height.toFloat(), y + radius),
+        )
+    }
+
+    /** Alanın İngilizce bitmap üzerindeki dikdörtgeni (deftere kaydetmek / yazı tanımak için). */
+    abstract fun bounds(p: PageData): RectF
 }
 
 object BalloonDetector {

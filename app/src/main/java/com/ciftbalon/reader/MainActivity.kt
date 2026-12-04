@@ -4,49 +4,146 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.content.SharedPreferences
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.TextUtils
+import android.util.LruCache
 import android.view.Gravity
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.AbsListView
 import android.widget.BaseAdapter
 import android.widget.FrameLayout
-import android.widget.ListView
+import android.widget.GridView
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import java.util.concurrent.Executors
 
-/** Kütüphane: klasördeki CBZ/CBR dosyalarını listeler, İngilizce–Türkçe eşleri bulur. */
+/** Kütüphanedeki bir satır: İngilizce (ya da tek) dosya + varsa Türkçe eşi. */
+data class LibRow(val en: Library.Entry, val tr: Library.Entry?)
+
+/** Okuyucunun "sıradaki sayı"yı bulabilmesi için kütüphane sırası. */
+object LibraryState {
+    var order: List<LibRow> = emptyList()
+    fun nextAfter(enUri: String): LibRow? {
+        val i = order.indexOfFirst { it.en.uri.toString() == enUri }
+        return if (i >= 0 && i + 1 < order.size) order[i + 1] else null
+    }
+}
+
+/** Kütüphane: kapaklarla ızgara görünüm, İngilizce–Türkçe eşleri bulur. */
 class MainActivity : Activity() {
 
-    private data class Row(val en: Library.Entry, val tr: Library.Entry?)
-
     private lateinit var prefs: SharedPreferences
-    private lateinit var listView: ListView
+    private lateinit var grid: GridView
     private lateinit var emptyView: TextView
     private val io = Executors.newSingleThreadExecutor()
+    private val coverExec = Executors.newFixedThreadPool(2)
     private val main = Handler(Looper.getMainLooper())
+    private val covers = LruCache<String, Bitmap>(120)
+    private val coverLoading = HashSet<String>()
+    private val noCover = HashSet<String>()
     private var files: List<Library.Entry> = emptyList()
-    private var rows: List<Row> = emptyList()
+    private var rows: List<LibRow> = emptyList()
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     private val adapter = object : BaseAdapter() {
         override fun getCount() = rows.size
         override fun getItem(position: Int) = rows[position]
         override fun getItemId(position: Int) = position.toLong()
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
-            val v = convertView ?: layoutInflater.inflate(android.R.layout.simple_list_item_2, parent, false)
+            val cw = if (grid.columnWidth > 0) grid.columnWidth else dp(112)
+            val cell = (convertView as? FrameLayout) ?: makeCell()
+            cell.layoutParams = AbsListView.LayoutParams(MATCH_PARENT, (cw * 1.5f).toInt())
             val row = rows[position]
-            v.findViewById<TextView>(android.R.id.text1).text = row.en.name
-            val trPart = row.tr?.let { "🇹🇷 ${it.name}" } ?: "Türkçe eş yok · eşleştirmek için uzun bas"
-            val page = prefs.getInt("page:${row.en.uri}", -1)
-            v.findViewById<TextView>(android.R.id.text2).text =
-                if (page >= 0) "$trPart · kaldığın sayfa ${page + 1}" else trPart
-            return v
+            val image = cell.getChildAt(0) as ImageView
+            val placeholder = cell.getChildAt(1) as TextView
+            val badge = cell.getChildAt(2) as TextView
+            val bottom = cell.getChildAt(3) as LinearLayout
+            val name = bottom.getChildAt(0) as TextView
+            val progress = bottom.getChildAt(1) as ProgressBar
+
+            val key = row.en.uri.toString()
+            cell.tag = key
+            name.text = Pairing.display(row.en.name)
+            placeholder.text = Pairing.display(row.en.name)
+            badge.visibility = if (row.tr != null) View.VISIBLE else View.GONE
+
+            val page = prefs.getInt("page:$key", -1)
+            val total = prefs.getInt("count:$key", 0)
+            if (page >= 0 && total > 0) {
+                progress.visibility = View.VISIBLE
+                progress.max = total
+                progress.progress = page + 1
+                if (page + 1 >= total) badge.apply { visibility = View.VISIBLE; text = if (row.tr != null) "TR ✓" else "✓" }
+                else badge.text = "TR"
+            } else {
+                progress.visibility = View.INVISIBLE
+                badge.text = "TR"
+            }
+
+            val b = covers.get(key)
+            image.setImageBitmap(b)
+            placeholder.visibility = if (b == null) View.VISIBLE else View.GONE
+            if (b == null && key !in noCover && coverLoading.add(key)) {
+                coverExec.execute {
+                    val bmp = Covers.get(this@MainActivity, row.en.uri)
+                    main.post {
+                        coverLoading.remove(key)
+                        if (bmp == null) { noCover.add(key); return@post }
+                        covers.put(key, bmp)
+                        // görünürdeyse güncelle
+                        for (k in 0 until grid.childCount) {
+                            val v = grid.getChildAt(k) as? FrameLayout ?: continue
+                            if (v.tag == key) {
+                                (v.getChildAt(0) as ImageView).setImageBitmap(bmp)
+                                v.getChildAt(1).visibility = View.GONE
+                            }
+                        }
+                    }
+                }
+            }
+            return cell
         }
+    }
+
+    private fun makeCell(): FrameLayout = FrameLayout(this).apply {
+        setBackgroundColor(0xFF2B2B2B.toInt())
+        addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP },
+            FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        addView(TextView(context).apply {
+            setTextColor(0xFFBBBBBB.toInt()); gravity = Gravity.CENTER; textSize = 13f
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+        }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        addView(TextView(context).apply {
+            setTextColor(Color.WHITE); textSize = 11f
+            setPadding(dp(6), dp(2), dp(6), dp(2))
+            background = GradientDrawable().apply { setColor(0xE02E7D32.toInt()); cornerRadius = dp(6).toFloat() }
+        }, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(dp(4), dp(4), 0, 0) })
+        addView(LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xB0000000.toInt())
+            addView(TextView(context).apply {
+                setTextColor(Color.WHITE); textSize = 11f; maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(dp(5), dp(3), dp(5), dp(3))
+            })
+            addView(ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
+                isIndeterminate = false
+            }, LinearLayout.LayoutParams(MATCH_PARENT, dp(4)))
+        }, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -55,34 +152,45 @@ class MainActivity : Activity() {
         prefs = getSharedPreferences("reader", MODE_PRIVATE)
 
         val root = FrameLayout(this)
-        listView = ListView(this)
+        grid = GridView(this).apply {
+            numColumns = GridView.AUTO_FIT
+            columnWidth = dp(112)
+            stretchMode = GridView.STRETCH_COLUMN_WIDTH
+            horizontalSpacing = dp(8)
+            verticalSpacing = dp(8)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            clipToPadding = false
+        }
         emptyView = TextView(this).apply {
             gravity = Gravity.CENTER
             textSize = 16f
-            val p = (24 * resources.displayMetrics.density).toInt()
-            setPadding(p, p, p, p)
+            setPadding(dp(24), dp(24), dp(24), dp(24))
         }
-        root.addView(listView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        root.addView(grid, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         root.addView(emptyView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         setContentView(root)
 
-        listView.emptyView = emptyView
-        listView.adapter = adapter
-        listView.setOnItemClickListener { _, _, pos, _ -> open(rows[pos]) }
-        listView.setOnItemLongClickListener { _, _, pos, _ -> pairDialog(rows[pos]); true }
+        grid.emptyView = emptyView
+        grid.adapter = adapter
+        grid.setOnItemClickListener { _, _, pos, _ -> open(rows[pos]) }
+        grid.setOnItemLongClickListener { _, _, pos, _ -> itemDialog(rows[pos]); true }
         refresh()
     }
 
     override fun onResume() {
         super.onResume()
         adapter.notifyDataSetChanged()
+        invalidateOptionsMenu()
     }
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        menu.add(0, 1, 0, "Klasör seç").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
-        menu.add(0, 3, 1, "Dosya seç").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
-        menu.add(0, 2, 2, "Yenile")
-        menu.add(0, 4, 3, "Seçilen dosyaları temizle")
+        val due = Notebook.dueCount(this)
+        menu.add(0, 5, 0, if (due > 0) "📒 $due" else "📒").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+        menu.add(0, 6, 1, "📊").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+        menu.add(0, 1, 2, "Klasör seç")
+        menu.add(0, 3, 3, "Dosya seç")
+        menu.add(0, 2, 4, "Yenile")
+        menu.add(0, 4, 5, "Seçilen dosyaları temizle")
         return true
     }
 
@@ -96,6 +204,9 @@ class MainActivity : Activity() {
             }, 43)
             4 -> { prefs.edit().remove("picked").apply(); refresh() }
             2 -> refresh()
+            5 -> startActivity(Intent(this, NotebookActivity::class.java))
+            6 -> AlertDialog.Builder(this).setTitle("İstatistik").setMessage(Stats.summary(this, prefs))
+                .setPositiveButton("Tamam", null).show()
             else -> return super.onOptionsItemSelected(item)
         }
         return true
@@ -109,7 +220,7 @@ class MainActivity : Activity() {
             val uri = data.data ?: return
             try {
                 contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            } catch (e: Exception) { /* izin kalıcı olmasa da bu oturumda çalışır */ }
+            } catch (e: Exception) { }
             prefs.edit().putString("tree", uri.toString()).apply()
             refresh()
         } else if (requestCode == 43) {
@@ -132,8 +243,8 @@ class MainActivity : Activity() {
         val tree = prefs.getString("tree", null)
         val picked = prefs.getStringSet("picked", emptySet())?.toList() ?: emptyList()
         if (tree == null && picked.isEmpty()) {
-            emptyView.text = "Sağ üstten \"Klasör seç\" ile çizgi romanlarının olduğu klasörü,\n" +
-                "ya da \"Dosya seç\" ile CBZ dosyalarını tek tek seç.\n\n" +
+            emptyView.text = "Sağ üstteki ⋮ menüsünden \"Klasör seç\" ile çizgi romanlarının olduğu klasörü,\n" +
+                "ya da \"Dosya seç\" ile dosyaları tek tek seç.\n\n" +
                 "İngilizce ve Türkçe dosyalar aynı adda olsun:\n" +
                 "Batman 001 [EN].cbz\nBatman 001 [TR].cbz"
             return
@@ -147,7 +258,7 @@ class MainActivity : Activity() {
                     val r = Library.scan(this, Uri.parse(tree))
                     found.addAll(r.entries)
                     if (r.entries.isEmpty()) {
-                        message = "Seçilen klasörde CBZ/CBR bulunamadı.\n" +
+                        message = "Seçilen klasörde CBZ/CBR/PDF bulunamadı.\n" +
                             "(${r.folders} alt klasör, ${r.others.size} başka dosya görüldü" +
                             (if (r.others.isNotEmpty()) ": " + r.others.take(5).joinToString(", ") else "") + ")\n\n" +
                             "\"Dosya seç\" ile dosyaları doğrudan seçmeyi dene."
@@ -159,7 +270,7 @@ class MainActivity : Activity() {
             }
             for (s in picked) {
                 val u = Uri.parse(s)
-                val name = Library.displayName(this, u) ?: continue // erişim kaybolduysa atla
+                val name = Library.displayName(this, u) ?: continue
                 if (found.none { it.uri == u }) found.add(Library.Entry(name, u))
             }
             main.post {
@@ -175,7 +286,7 @@ class MainActivity : Activity() {
         val trByKey = trFiles.groupBy { Pairing.key(it.name) }
         val byUri = files.associateBy { it.uri.toString() }
         val used = HashSet<String>()
-        val out = ArrayList<Row>()
+        val out = ArrayList<LibRow>()
         for (f in files) {
             if (Pairing.isTurkish(f.name)) continue
             val manual = prefs.getString("pair:${f.uri}", null)
@@ -185,34 +296,42 @@ class MainActivity : Activity() {
                 else -> byUri[manual]
             }
             tr?.let { used.add(it.uri.toString()) }
-            out.add(Row(f, tr))
+            out.add(LibRow(f, tr))
         }
-        // eşi olmayan Türkçe dosyalar da tek başına okunabilsin
-        trFiles.filter { it.uri.toString() !in used }.forEach { out.add(Row(it, null)) }
+        trFiles.filter { it.uri.toString() !in used }.forEach { out.add(LibRow(it, null)) }
         rows = out.sortedWith(compareBy(NaturalOrder) { it.en.name })
+        LibraryState.order = rows
         adapter.notifyDataSetChanged()
     }
 
-    private fun open(row: Row) {
+    private fun open(row: LibRow) {
+        LibraryState.order = rows
         startActivity(Intent(this, ReaderActivity::class.java).apply {
             putExtra(ReaderActivity.EXTRA_EN, row.en.uri.toString())
+            putExtra(ReaderActivity.EXTRA_NAME, Pairing.display(row.en.name))
             row.tr?.let { putExtra(ReaderActivity.EXTRA_TR, it.uri.toString()) }
         })
     }
 
-    private fun pairDialog(row: Row) {
+    private fun itemDialog(row: LibRow) {
+        val key = row.en.uri.toString()
+        val peeks = prefs.getInt("peeks:$key", 0)
+        val pages = prefs.getInt("count:$key", 0)
+        val info = row.en.name + "\n" + (row.tr?.let { "🇹🇷 ${it.name}" } ?: "Türkçe eş yok") +
+            (if (pages > 0) "\n$pages sayfa · ${peeks} kez Türkçeye bakıldı" else "")
         AlertDialog.Builder(this)
-            .setTitle(row.en.name)
-            .setItems(arrayOf("Türkçe eşini seç", "Eşleştirmeyi kaldır")) { _, which ->
-                if (which == 0) chooseTurkish(row) else {
-                    prefs.edit().putString("pair:${row.en.uri}", "none").apply()
-                    buildRows()
+            .setTitle(info)
+            .setItems(arrayOf("Türkçe eşini seç", "Eşleştirmeyi kaldır", "İlerlemeyi sıfırla")) { _, which ->
+                when (which) {
+                    0 -> chooseTurkish(row)
+                    1 -> { prefs.edit().putString("pair:$key", "none").apply(); buildRows() }
+                    2 -> { prefs.edit().remove("page:$key").apply(); adapter.notifyDataSetChanged() }
                 }
             }
             .show()
     }
 
-    private fun chooseTurkish(row: Row) {
+    private fun chooseTurkish(row: LibRow) {
         val candidates = files.filter { it.uri != row.en.uri }
             .sortedWith(compareBy<Library.Entry> { !Pairing.isTurkish(it.name) }.thenBy(NaturalOrder) { it.name })
         AlertDialog.Builder(this)
