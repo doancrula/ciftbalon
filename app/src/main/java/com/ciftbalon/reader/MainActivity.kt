@@ -80,13 +80,21 @@ class MainActivity : Activity() {
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         menu.add(0, 1, 0, "Klasör seç").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
-        menu.add(0, 2, 1, "Yenile")
+        menu.add(0, 3, 1, "Dosya seç").setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+        menu.add(0, 2, 2, "Yenile")
+        menu.add(0, 4, 3, "Seçilen dosyaları temizle")
         return true
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         when (item.itemId) {
             1 -> startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), 42)
+            3 -> startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            }, 43)
+            4 -> { prefs.edit().remove("picked").apply(); refresh() }
             2 -> refresh()
             else -> return super.onOptionsItemSelected(item)
         }
@@ -96,29 +104,68 @@ class MainActivity : Activity() {
     @Deprecated("Basitlik için klasik API")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        val uri = data?.data
-        if (requestCode == 42 && resultCode == RESULT_OK && uri != null) {
-            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        if (resultCode != RESULT_OK || data == null) return
+        if (requestCode == 42) {
+            val uri = data.data ?: return
+            try {
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (e: Exception) { /* izin kalıcı olmasa da bu oturumda çalışır */ }
             prefs.edit().putString("tree", uri.toString()).apply()
+            refresh()
+        } else if (requestCode == 43) {
+            val uris = ArrayList<Uri>()
+            data.clipData?.let { c -> for (i in 0 until c.itemCount) uris.add(c.getItemAt(i).uri) }
+            data.data?.let { if (it !in uris) uris.add(it) }
+            val picked = HashSet(prefs.getStringSet("picked", emptySet()) ?: emptySet())
+            for (u in uris) {
+                try {
+                    contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                } catch (e: Exception) { }
+                picked.add(u.toString())
+            }
+            prefs.edit().putStringSet("picked", picked).apply()
             refresh()
         }
     }
 
     private fun refresh() {
         val tree = prefs.getString("tree", null)
-        if (tree == null) {
-            emptyView.text = "Çizgi romanlarının olduğu klasörü seçmek için sağ üstteki \"Klasör seç\"e dokun.\n\n" +
-                "İngilizce ve Türkçe dosyaları aynı adla koy, Türkçeye [TR] ekle:\n" +
-                "Batman 001.cbz\nBatman 001 [TR].cbz"
+        val picked = prefs.getStringSet("picked", emptySet())?.toList() ?: emptyList()
+        if (tree == null && picked.isEmpty()) {
+            emptyView.text = "Sağ üstten \"Klasör seç\" ile çizgi romanlarının olduğu klasörü,\n" +
+                "ya da \"Dosya seç\" ile CBZ dosyalarını tek tek seç.\n\n" +
+                "İngilizce ve Türkçe dosyalar aynı adda olsun:\n" +
+                "Batman 001 [EN].cbz\nBatman 001 [TR].cbz"
             return
         }
         emptyView.text = "Taranıyor…"
         io.execute {
-            val list = try { Library.scan(this, Uri.parse(tree)) } catch (e: Exception) { emptyList() }
+            val found = ArrayList<Library.Entry>()
+            var message = ""
+            if (tree != null) {
+                try {
+                    val r = Library.scan(this, Uri.parse(tree))
+                    found.addAll(r.entries)
+                    if (r.entries.isEmpty()) {
+                        message = "Seçilen klasörde CBZ/CBR bulunamadı.\n" +
+                            "(${r.folders} alt klasör, ${r.others.size} başka dosya görüldü" +
+                            (if (r.others.isNotEmpty()) ": " + r.others.take(5).joinToString(", ") else "") + ")\n\n" +
+                            "\"Dosya seç\" ile dosyaları doğrudan seçmeyi dene."
+                    }
+                } catch (e: Exception) {
+                    message = "Klasör okunamadı: ${e.javaClass.simpleName} ${e.message ?: ""}\n\n" +
+                        "Klasörü tekrar seç ya da \"Dosya seç\"i kullan."
+                }
+            }
+            for (s in picked) {
+                val u = Uri.parse(s)
+                val name = Library.displayName(this, u) ?: continue // erişim kaybolduysa atla
+                if (found.none { it.uri == u }) found.add(Library.Entry(name, u))
+            }
             main.post {
-                files = list
+                files = found
                 buildRows()
-                if (files.isEmpty()) emptyView.text = "Bu klasörde CBZ/CBR bulunamadı."
+                if (files.isEmpty()) emptyView.text = message.ifEmpty { "Hiç çizgi roman bulunamadı." }
             }
         }
     }

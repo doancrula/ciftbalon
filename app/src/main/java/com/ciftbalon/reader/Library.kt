@@ -9,15 +9,39 @@ object Library {
     data class Entry(val name: String, val uri: Uri)
 
     private val EXTS = setOf("cbz", "cbr", "zip", "rar")
+    private val MIMES = setOf(
+        "application/vnd.comicbook+zip", "application/vnd.comicbook-rar", "application/x-cbz",
+        "application/x-cbr", "application/zip", "application/x-zip-compressed",
+        "application/vnd.rar", "application/x-rar-compressed",
+    )
+
+    fun isComic(name: String, mime: String?) =
+        name.substringAfterLast('.', "").lowercase() in EXTS || (mime != null && mime in MIMES)
+
+    /** Tarama sonucu: bulunanlar + bulunamazsa ne olduğunu anlamak için diğer dosyalar. */
+    class ScanResult(val entries: List<Entry>, val others: List<String>, val folders: Int)
 
     /** Seçilen klasörü (alt klasörlerle birlikte) tarar. */
-    fun scan(ctx: Context, tree: Uri): List<Entry> {
+    fun scan(ctx: Context, tree: Uri): ScanResult {
         val out = ArrayList<Entry>()
-        walk(ctx, tree, DocumentsContract.getTreeDocumentId(tree), out, 0)
-        return out
+        val others = ArrayList<String>()
+        val folders = intArrayOf(0)
+        walk(ctx, tree, DocumentsContract.getTreeDocumentId(tree), out, others, folders, 0)
+        return ScanResult(out, others, folders[0])
     }
 
-    private fun walk(ctx: Context, tree: Uri, docId: String, out: MutableList<Entry>, depth: Int) {
+    /** "Dosya seç" ile tek tek seçilmiş bir dosyanın adını bulur. */
+    fun displayName(ctx: Context, uri: Uri): String? = try {
+        ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { if (it.moveToFirst()) it.getString(0) else null }
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun walk(
+        ctx: Context, tree: Uri, docId: String, out: MutableList<Entry>,
+        others: MutableList<String>, folders: IntArray, depth: Int,
+    ) {
         if (depth > 6) return
         val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId)
         val dirs = ArrayList<String>()
@@ -36,12 +60,15 @@ object Library {
                 val mime = c.getString(2)
                 if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
                     dirs.add(id)
-                } else if (name.substringAfterLast('.', "").lowercase() in EXTS) {
+                } else if (isComic(name, mime)) {
                     out.add(Entry(name, DocumentsContract.buildDocumentUriUsingTree(tree, id)))
+                } else {
+                    others.add(name)
                 }
             }
         }
-        dirs.forEach { walk(ctx, tree, it, out, depth + 1) }
+        folders[0] += dirs.size
+        dirs.forEach { walk(ctx, tree, it, out, others, folders, depth + 1) }
     }
 }
 
