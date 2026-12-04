@@ -1,61 +1,50 @@
-# ÇiftBalon — iki dilli çizgi roman okuyucu (Android)
+# ÇiftBalon: İngilizce pratik için iki dilli çizgi roman okuyucu (Android)
 
-CDisplay tarzı, sade bir CBZ/CBR okuyucu. Tek farkı şu: İngilizce sayfayı okurken
-**ekrana basılı tutarsan parmağının altındaki balonun Türkçesi görünür.** Parmağını kaldırınca
-İngilizceye döner. İstersen tüm sayfayı Türkçeye de çevirebilirsin.
+CDisplay tarzı bir CBZ / CBR / PDF okuyucu. İngilizce okursun, takıldığın yerde **basılı tutarsın,
+Türkçesi görünür.** Kaydettiğin balonlar kelime defterine düşer ve kart olarak tekrar karşına çıkar.
 
-## Nasıl çalışıyor?
+**APK:** https://github.com/doancrula/ciftbalon/releases/latest/download/CiftBalon.apk
 
-İngilizce ve Türkçe sürümlerde çizim aynıdır, değişen tek şey balonların içindeki yazıdır. Bu yüzden:
-
-1. Basılı tuttuğun noktada İngilizce sayfadaki **beyaz/açık renkli alan** dolduruluyor (flood fill).
-   Böylece balonun şekli çıkıyor. İçindeki harfler "delik" olarak kalıyor, bu delikler de dolduruluyor.
-2. Türkçe sayfa İngilizce sayfanın üstüne **birebir oturtuluyor** (çözünürlükleri farklı olsa bile ölçekleniyor).
-3. Türkçe sayfanın **sadece o balon şeklindeki kısmı** gösteriliyor.
-4. Balon bulunamazsa (renkli/şeffaf balon, sayfa arka planına taşma gibi durumlarda) parmağının etrafında
-   **yuvarlak bir mercek** açılıyor ve oradaki Türkçe görünüyor.
-
-OCR, çeviri ya da internet gerekmiyor. Her şey telefonda, anında yapılıyor.
-
-## Dosyaları nasıl koymalısın?
-
-Bir klasöre (alt klasörler de olur) iki sürümü **aynı adla** koy, Türkçe olanın adına `TR` ekle:
-
+## Dosyalar
+İngilizce ve Türkçe sürümler aynı adda olmalı, Türkçe olanın adında `TR` geçmeli:
 ```
-Batman 001.cbz
-Batman 001 [TR].cbz        ← "[TR]", "(TR)", "- Türkçe", "_tr", "TR_" … hepsi tanınır
+Midnight X-Men 001 (2026) [EN].cbz
+Midnight X-Men 001 (2026) [TR].cbz
 ```
+Adlar uymuyorsa kapağa uzun bas → "Türkçe eşini seç".
 
-Adlar uymuyorsa kütüphanede çizgi romana **uzun bas → "Türkçe eşini seç"** ile elle eşleştirebilirsin.
+## Kütüphane
+- Kapaklar ızgara halinde. **TR** rozeti Türkçe eşin olduğunu gösterir, alttaki çubuk ne kadar okuduğunu.
+- 📒: kelime defteri (yanındaki sayı bugün tekrar edilecek kart sayısı) · 📊: istatistik
+- ⋮ menüsü: Klasör seç / Dosya seç / Yenile
 
-## Kullanım
-
+## Okurken
 | Hareket | Ne yapar |
 |---|---|
-| Ekranın sol %30'una dokun / sesi aç | Önceki sayfa |
-| Ekranın sağ %30'una dokun / sesi kıs | Sonraki sayfa (genişliğe sığdırma açıksa önce aşağı kaydırır) |
-| Ortaya dokun | Menü: sayfa çubuğu, **Sayfa: İngilizce/Türkçe**, sığdırma, sayfa kayması |
-| **Basılı tut** | Varsayılan olarak **tüm sayfanın Türkçesi** (Türkçe moddaysan İngilizcesi); parmağını kaldırınca geri döner. Menüden "Basılı tut: Sadece balon" seçilirse yalnızca parmağın altındaki balon değişir |
+| Sol / sağ kenara dokun, ses tuşları | Önceki / sonraki (sağdan sola modda ters) |
+| Ortaya dokun | Menü |
+| **Basılı tut** | Türkçesi: tüm sayfa ya da sadece balon (menüden). Bırakınca küçük kart çıkar: 🔊 Dinle · Aa Yazı + çeviri · ⭐ Deftere |
+| Türkçe eşi olmayan sayfada basılı tut | Balondaki yazıyı telefon okur ve Türkçeye çevirir |
 | Çift dokun / iki parmak | Yakınlaştır |
 | Yana kaydır | Sayfa çevir |
 
-**Türkçe sayfa kayması:** Türkçe sürümde fazladan bir kapak ya da çevirmen sayfası varsa sayfalar
-birbirini tutmaz. Menüdeki `−` / `+` ile bunu düzeltebilirsin. Ayar her çizgi roman için ayrı saklanır.
+**Menü:** sayfa çubuğu · ▦ Sayfalar (küçük resimler) · Sayfa: İngilizce/Türkçe · Basılı tut: Tüm sayfa/Balon ·
+Sığdır: Sayfa/Genişlik/Yükseklik · **Panel modu** (her dokunuşta sıradaki panele yakınlaşır) ·
+Yön: Soldan sağa/Sağdan sola (manga) · Geçiş animasyonu · Gece filtresi · Parlaklık · TR kayma −/+ · Oto-hizala
 
-Kaldığın sayfa da her çizgi roman için ayrı hatırlanır.
+**Otomatik hizalama:** Türkçe sürümde fazladan kapak ya da çevirmen sayfası, eksik reklam sayfası varsa uygulama
+sayfaları resimlerine bakarak kendisi eşleştirir. Her çizgi roman ilk açıldığında bir kez yapılır.
 
-## APK'yı nasıl alırsın?
+## İngilizce pratik
+- **Kelime defteri:** ⭐ ile kaydettiğin balonlar kart olur. "Çalış" modunda önce İngilizcesini görürsün, sonra
+  Türkçesine bakıp Bilemedim / Zordu / Bildim dersin. Bildiklerin seyrekleşir (1, 3, 7, 16, 35 gün),
+  bilemediklerin aynı oturumda tekrar gelir.
+- **Sesli okuma:** 🔊 balonu İngilizce telaffuzla okur (telefonun metin okuma motoru).
+- **Yazı tanıma + çeviri:** Telefonda çalışır. Çeviri modeli ilk kullanımda bir kez iner (yaklaşık 30 MB, internet gerekir).
+- **İstatistik:** günlük süre, seri (🔥), sayfa başına Türkçeye bakma oranı ve geçen haftayla karşılaştırma.
+  Oran düştükçe İngilizcen gelişiyor demektir.
 
-**En kolay yol (bilgisayara bir şey kurmadan):**
-1. GitHub'da yeni bir repo aç ve bu klasörün içeriğini yükle (`.github` klasörü de gitsin).
-2. **Actions** sekmesinde "APK oluştur" otomatik olarak çalışır (birkaç dakika sürer).
-3. Bitince alttaki **Artifacts** bölümünden `CiftBalon-apk` dosyasını indir, zip'i aç ve APK'yı telefona kur
-   ("bilinmeyen kaynaklar" izni isteyecektir).
-
-**Android Studio ile:** Klasörü *Open* ile aç. Gradle eşitlemesi bitince telefonunu bağla ve ▶ tuşuna bas.
-
-## Bilinen sınırlar / sonraki adımlar
-- CBR'de yalnızca RAR4 destekleniyor (RAR5 arşivlerini CBZ'ye çevirmek gerekiyor).
-- Renkli, gradyanlı ya da çizgisi açık balonlarda mercek moduna düşebilir.
-- Sağdan sola (manga) okuma, klasör olarak resim okuma, kapak küçük resimleri ve PDF henüz yok.
-- İleride sadece İngilizce olan çizgi romanlar için telefonda OCR ve çeviri eklenebilir.
+## Bilinen sınırlar
+- RAR5 ile sıkıştırılmış CBR'ler açılmıyor (CBZ'ye çevir).
+- Panel bulma, panelleri beyaz ya da siyah boşlukla ayrılmış sayfalarda en iyi sonucu verir.
+- Yazı tanıma el yazısı tarzı fontlarda bazen hata yapar.
