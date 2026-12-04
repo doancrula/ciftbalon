@@ -15,6 +15,45 @@ class PageData(
     val ww: Int,
     val wh: Int,
 ) {
+    private var cropCache: RectF? = null
+
+    /** Sayfanın kenarlarındaki düz beyaz/siyah boşluk kırpıldıktan sonra kalan alan. */
+    fun cropRect(): RectF {
+        cropCache?.let { return it }
+        val lum = luma
+        fun l(x: Int, y: Int) = lum[y * ww + x].toInt() and 0xff
+        val border = ArrayList<Int>()
+        for (x in 0 until ww step 2) { border.add(l(x, 0)); border.add(l(x, wh - 1)) }
+        for (y in 0 until wh step 2) { border.add(l(0, y)); border.add(l(ww - 1, y)) }
+        border.sort()
+        val bg = border[border.size / 2]
+        fun rowPlain(y: Int, x0: Int, x1: Int): Boolean {
+            var ok = 0
+            for (x in x0 until x1) if (kotlin.math.abs(l(x, y) - bg) <= 28) ok++
+            return ok >= (x1 - x0) * 0.985f
+        }
+        fun colPlain(x: Int, y0: Int, y1: Int): Boolean {
+            var ok = 0
+            for (y in y0 until y1) if (kotlin.math.abs(l(x, y) - bg) <= 28) ok++
+            return ok >= (y1 - y0) * 0.985f
+        }
+        val maxX = (ww * 0.25f).toInt()
+        val maxY = (wh * 0.25f).toInt()
+        var top = 0; while (top < maxY && rowPlain(top, 0, ww)) top++
+        var bottom = wh - 1; while (wh - 1 - bottom < maxY && rowPlain(bottom, 0, ww)) bottom--
+        var left = 0; while (left < maxX && colPlain(left, top, bottom + 1)) left++
+        var right = ww - 1; while (ww - 1 - right < maxX && colPlain(right, top, bottom + 1)) right--
+        val sx = en.width / ww.toFloat()
+        val sy = en.height / wh.toFloat()
+        val m = 1 // bir piksel pay
+        val r = RectF(
+            max(0, left - m) * sx, max(0, top - m) * sy,
+            min(ww, right + 1 + m) * sx, min(wh, bottom + 1 + m) * sy,
+        )
+        cropCache = r
+        return r
+    }
+
     private var panelCache: List<RectF>? = null
     private var panelCacheRtl = false
 

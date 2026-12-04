@@ -95,6 +95,7 @@ class ReaderActivity : Activity(), ComicPageView.Listener {
     private var animatePages = true
     private var showCardAfterPeek = false
     private lateinit var cardButton: Button
+    private lateinit var cropButton: Button
     private var resumedAt = 0L
     private val seen = HashSet<Int>()
     private val cache = HashMap<Int, PageData>()
@@ -484,6 +485,9 @@ class ReaderActivity : Activity(), ComicPageView.Listener {
             it.revealWholePage = prefs.getBoolean("holdWholePage", true)
             it.panelMode = prefs.getBoolean("panelMode", false)
             it.rtl = prefs.getBoolean("rtl:$enUri", false)
+            it.cropBorders = prefs.getBoolean("crop", false)
+            it.setColorFilter(ColorAdjust.filter(
+                prefs.getInt("cContrast", 100), prefs.getInt("cBright", 0), prefs.getInt("cSat", 100)))
         }
         root.addView(pageView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
 
@@ -578,6 +582,13 @@ class ReaderActivity : Activity(), ComicPageView.Listener {
             showCardAfterPeek = !showCardAfterPeek
             prefs.edit().putBoolean("showCard", showCardAfterPeek).apply(); updateButtons()
         }
+        cropButton = smallButton {
+            pageView.cropBorders = !pageView.cropBorders
+            prefs.edit().putBoolean("crop", pageView.cropBorders).apply(); updateButtons()
+        }
+        val colorButton = smallButton("🎨 Renk") { showColorDialog() }
+        buttons.addView(colorButton)
+        buttons.addView(cropButton)
         listOf(trButton, holdButton, cardButton, fitButton, panelButton, dirButton, animButton, nightButton).forEach { buttons.addView(it) }
         val scroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(buttons) }
 
@@ -613,6 +624,62 @@ class ReaderActivity : Activity(), ComicPageView.Listener {
         updateButtons()
     }
 
+    /** Renk ayarı penceresi: hazır ayarlar + kontrast / parlaklık / doygunluk kaydırıcıları. */
+    private fun showColorDialog() {
+        var contrast = prefs.getInt("cContrast", 100)
+        var bright = prefs.getInt("cBright", 0)
+        var sat = prefs.getInt("cSat", 100)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(8))
+        }
+        fun applyColor() = pageView.setColorFilter(ColorAdjust.filter(contrast, bright, sat))
+
+        val sliders = ArrayList<Pair<SeekBar, (Int) -> Unit>>()
+        fun slider(label: String, min: Int, max: Int, value: Int, onChange: (Int) -> Unit): SeekBar {
+            val t = TextView(this).apply { textSize = 14f }
+            fun upd(v: Int) { t.text = "$label: $v" }
+            upd(value)
+            val sb = SeekBar(this).apply {
+                this.max = max - min
+                progress = value - min
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(s: SeekBar, p: Int, fromUser: Boolean) {
+                        upd(p + min)
+                        if (fromUser) { onChange(p + min); applyColor() }
+                    }
+                    override fun onStartTrackingTouch(s: SeekBar) {}
+                    override fun onStopTrackingTouch(s: SeekBar) {}
+                })
+            }
+            box.addView(t)
+            box.addView(sb)
+            sliders.add(sb to { v: Int -> sb.progress = v - min })
+            return sb
+        }
+
+        val presetRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        box.addView(HorizontalScrollView(this).apply { addView(presetRow) })
+        slider("Kontrast %", 50, 200, contrast) { contrast = it }
+        slider("Parlaklık", -100, 100, bright) { bright = it }
+        slider("Renk doygunluğu %", 0, 200, sat) { sat = it }
+        for (pr in ColorAdjust.PRESETS) {
+            presetRow.addView(smallButton(pr.name) {
+                contrast = pr.contrast; bright = pr.bright; sat = pr.sat
+                sliders[0].second(contrast); sliders[1].second(bright); sliders[2].second(sat)
+                applyColor()
+            })
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Renk ayarı")
+            .setView(box)
+            .setPositiveButton("Tamam", null)
+            .setOnDismissListener {
+                prefs.edit().putInt("cContrast", contrast).putInt("cBright", bright).putInt("cSat", sat).apply()
+            }
+            .show()
+    }
+
     private fun applyBrightness(v: Int) {
         val lp = window.attributes
         lp.screenBrightness = if (v <= 0) WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE else max(0.02f, v / 100f)
@@ -629,6 +696,7 @@ class ReaderActivity : Activity(), ComicPageView.Listener {
         trButton.isEnabled = hasTr
         holdButton.text = if (pageView.revealWholePage) "Basılı tut: Tüm sayfa" else "Basılı tut: Balon"
         cardButton.text = if (showCardAfterPeek) "Kart: Açık" else "Kart: Kapalı"
+        cropButton.text = if (pageView.cropBorders) "Kenar kırp: Açık" else "Kenar kırp: Kapalı"
         fitButton.text = when (pageView.fit) {
             ComicPageView.Fit.PAGE -> "Sığdır: Sayfa"
             ComicPageView.Fit.WIDTH -> "Sığdır: Genişlik"

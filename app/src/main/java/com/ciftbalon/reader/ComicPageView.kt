@@ -61,6 +61,16 @@ class ComicPageView(context: Context) : View(context) {
     var panelMode = false
         set(value) { field = value; panelIndex = 0; relayout() }
 
+    /** Sayfa kenarlarındaki düz beyaz/siyah boşluğu kırp. */
+    var cropBorders = false
+        set(value) { field = value; relayout() }
+
+    /** Renk ayarı (kontrast/parlaklık/doygunluk). */
+    fun setColorFilter(f: android.graphics.ColorFilter?) {
+        bitmapPaint.colorFilter = f
+        invalidate()
+    }
+
     /** Defter/çeviri kartı açıkken balonu çerçeveyle göster. */
     var highlight: RectF? = null
         set(value) { field = value; invalidate() }
@@ -76,6 +86,7 @@ class ComicPageView(context: Context) : View(context) {
     private val tmpMatrix = Matrix()
     private val layerRect = RectF()
     private val contentR = RectF()
+    private val clipRect = RectF()
     private val pts = FloatArray(2)
     private val values = FloatArray(9)
     private val lensPath = Path()
@@ -188,7 +199,7 @@ class ComicPageView(context: Context) : View(context) {
         val panel = pn[panelIndex.coerceIn(0, pn.size - 1)]
         layerRect.set(panel)
         baseMatrix.mapRect(layerRect)
-        val s = (min(width / layerRect.width(), height / layerRect.height()) * 0.96f).coerceIn(1f, 6f)
+        val s = (min(width / layerRect.width(), height / layerRect.height()) * 0.98f).coerceIn(1f, 8f)
         val target = Matrix()
         target.setScale(s, s)
         target.postTranslate(width / 2f - layerRect.centerX() * s, height / 2f - layerRect.centerY() * s)
@@ -265,10 +276,20 @@ class ComicPageView(context: Context) : View(context) {
 
         override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
             if (scaling) return false
-            val canPanX = contentRect(userMatrix).width() > width + 1
-            if (!canPanX && abs(vx) > 1.5f * abs(vy) && abs(vx) > 600) {
-                val swipeLeft = vx < 0
-                if (swipeLeft != rtl) listener?.onNextPage() else listener?.onPrevPage()
+            if (abs(vx) < 1.5f * abs(vy) || abs(vx) < 600) return true
+            val swipeLeft = vx < 0
+            val forward = swipeLeft != rtl
+            // Panel modunda: kaydırma bir sonraki/önceki panele (son panelden sonra sayfaya) geçer
+            if (panels().isNotEmpty()) {
+                if (forward) pageForward() else pageBackward()
+                return true
+            }
+            val r = contentRect(userMatrix)
+            val canPanX = r.width() > width + 1
+            // Yakınlaştırılmışken de kenara dayandıysan sayfa çevir
+            val atEdge = if (swipeLeft) r.right <= width + 2 else r.left >= -2
+            if (!canPanX || atEdge) {
+                if (forward) listener?.onNextPage() else listener?.onPrevPage()
             }
             return true
         }
@@ -378,10 +399,24 @@ class ComicPageView(context: Context) : View(context) {
             return
         }
         updateDraw()
+        // Panel modunda sadece paneli, kırpma açıksa sadece sayfanın dolu kısmını göster
+        val pn = panels()
+        val clip = when {
+            pn.isNotEmpty() -> pn[panelIndex.coerceIn(0, pn.size - 1)]
+            cropBorders -> p.cropRect()
+            else -> null
+        }
+        val clipSave = c.save()
+        if (clip != null) {
+            clipRect.set(clip)
+            drawMatrix.mapRect(clipRect)
+            c.clipRect(clipRect)
+        }
         val swapWhole = revealing && revealWholePage && p.tr != null
         val showTr = if (swapWhole) !showTurkish else showTurkish
         val base = if (showTr && p.tr != null) p.tr else p.en
         drawPage(c, p, base)
+        c.restoreToCount(clipSave)
 
         highlight?.let {
             layerRect.set(it)
@@ -439,16 +474,21 @@ class ComicPageView(context: Context) : View(context) {
     private fun computeBase() {
         val p = page ?: return
         if (width == 0 || height == 0) return
-        val bw = p.en.width.toFloat()
-        val bh = p.en.height.toFloat()
+        val b = bounds(p)
+        val bw = b.width()
+        val bh = b.height()
         val s = when (fit) {
             Fit.PAGE -> min(width / bw, height / bh)
             Fit.WIDTH -> width / bw
             Fit.HEIGHT -> height / bh
         }
         baseMatrix.setScale(s, s)
-        baseMatrix.postTranslate((width - bw * s) / 2f, (height - bh * s) / 2f)
+        baseMatrix.postTranslate((width - bw * s) / 2f - b.left * s, (height - bh * s) / 2f - b.top * s)
     }
+
+    /** Ekrana sığdırılan alan: kırpma açıksa kenarsız kısım, değilse tüm sayfa. */
+    private fun bounds(p: PageData): RectF =
+        if (cropBorders) p.cropRect() else RectF(0f, 0f, p.en.width.toFloat(), p.en.height.toFloat())
 
     private fun updateDraw() {
         drawMatrix.set(baseMatrix)
@@ -459,7 +499,7 @@ class ComicPageView(context: Context) : View(context) {
         val p = page ?: return contentR.apply { setEmpty() }
         tmpMatrix.set(baseMatrix)
         tmpMatrix.postConcat(user)
-        contentR.set(0f, 0f, p.en.width.toFloat(), p.en.height.toFloat())
+        contentR.set(bounds(p))
         tmpMatrix.mapRect(contentR)
         return contentR
     }

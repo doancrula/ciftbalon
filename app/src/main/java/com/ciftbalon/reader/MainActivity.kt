@@ -65,16 +65,16 @@ class MainActivity : Activity() {
         override fun getItemId(position: Int) = position.toLong()
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
             val cw = if (grid.columnWidth > 0) grid.columnWidth else dp(112)
-            val cell = (convertView as? FrameLayout) ?: makeCell()
-            cell.layoutParams = AbsListView.LayoutParams(MATCH_PARENT, (cw * 1.5f).toInt())
+            val cell = (convertView as? LinearLayout) ?: makeCell()
             val row = rows[position]
-            val image = cell.getChildAt(0) as ImageView
-            val placeholder = cell.getChildAt(1) as TextView
-            val badge = cell.getChildAt(2) as TextView
-            val bottom = cell.getChildAt(3) as LinearLayout
-            val name = bottom.getChildAt(0) as TextView
-            val langs = bottom.getChildAt(1) as TextView
-            val progress = bottom.getChildAt(2) as ProgressBar
+            val cover = cell.getChildAt(0) as FrameLayout
+            cover.layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, (cw * 1.5f).toInt())
+            val image = cover.getChildAt(0) as ImageView
+            val placeholder = cover.getChildAt(1) as TextView
+            val badge = cover.getChildAt(2) as TextView
+            val progress = cover.getChildAt(3) as ProgressBar
+            val name = cell.getChildAt(1) as TextView
+            val langs = cell.getChildAt(2) as TextView
 
             val key = row.en.uri.toString()
             cell.tag = key
@@ -85,8 +85,8 @@ class MainActivity : Activity() {
             val isTrOnly = row.tr == null && Pairing.isTurkish(row.en.name)
             when {
                 row.tr != null -> { langs.text = "✓ EN  ✓ TR"; langs.setTextColor(0xFF7CE38B.toInt()) }
-                isTrOnly -> { langs.text = "✓ TR  · EN yok"; langs.setTextColor(0xFFAAAAAA.toInt()) }
-                else -> { langs.text = "✓ EN  · TR yok"; langs.setTextColor(0xFFAAAAAA.toInt()) }
+                isTrOnly -> { langs.text = "✓ TR  · EN yok"; langs.setTextColor(0xFF9A9A9A.toInt()) }
+                else -> { langs.text = "✓ EN  · TR yok"; langs.setTextColor(0xFF9A9A9A.toInt()) }
             }
 
             val page = prefs.getInt("page:$key", -1)
@@ -113,10 +113,11 @@ class MainActivity : Activity() {
                         covers.put(key, bmp)
                         // görünürdeyse güncelle
                         for (k in 0 until grid.childCount) {
-                            val v = grid.getChildAt(k) as? FrameLayout ?: continue
+                            val v = grid.getChildAt(k) as? LinearLayout ?: continue
                             if (v.tag == key) {
-                                (v.getChildAt(0) as ImageView).setImageBitmap(bmp)
-                                v.getChildAt(1).visibility = View.GONE
+                                val f = v.getChildAt(0) as FrameLayout
+                                (f.getChildAt(0) as ImageView).setImageBitmap(bmp)
+                                f.getChildAt(1).visibility = View.GONE
                             }
                         }
                     }
@@ -126,35 +127,35 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun makeCell(): FrameLayout = FrameLayout(this).apply {
-        setBackgroundColor(0xFF2B2B2B.toInt())
-        addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP },
+    /** Hücre: üstte kapak (rozet + ilerleme çubuğu), altında ad ve dil işaretleri. */
+    private fun makeCell(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        layoutParams = AbsListView.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
+        val cover = FrameLayout(context).apply { setBackgroundColor(0xFF2B2B2B.toInt()) }
+        cover.addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP },
             FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        addView(TextView(context).apply {
+        cover.addView(TextView(context).apply {
             setTextColor(0xFFBBBBBB.toInt()); gravity = Gravity.CENTER; textSize = 13f
             setPadding(dp(8), dp(8), dp(8), dp(8))
         }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        addView(TextView(context).apply {
+        cover.addView(TextView(context).apply {
             setTextColor(Color.WHITE); textSize = 11f
             setPadding(dp(6), dp(2), dp(6), dp(2))
             background = GradientDrawable().apply { setColor(0xE02E7D32.toInt()); cornerRadius = dp(6).toFloat() }
         }, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(dp(4), dp(4), 0, 0) })
-        addView(LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(0xB0000000.toInt())
-            addView(TextView(context).apply {
-                setTextColor(Color.WHITE); textSize = 11f; maxLines = 2
-                ellipsize = TextUtils.TruncateAt.END
-                setPadding(dp(5), dp(3), dp(5), dp(3))
-            })
-            addView(TextView(context).apply {
-                textSize = 11f
-                setPadding(dp(5), 0, dp(5), dp(3))
-            })
-            addView(ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
-                isIndeterminate = false
-            }, LinearLayout.LayoutParams(MATCH_PARENT, dp(4)))
-        }, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+        cover.addView(ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
+            isIndeterminate = false
+        }, FrameLayout.LayoutParams(MATCH_PARENT, dp(4), Gravity.BOTTOM))
+        addView(cover, LinearLayout.LayoutParams(MATCH_PARENT, dp(168)))
+        addView(TextView(context).apply {
+            setTextColor(Color.WHITE); textSize = 12f; maxLines = 2; minLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(dp(2), dp(4), dp(2), 0)
+        })
+        addView(TextView(context).apply {
+            textSize = 11f
+            setPadding(dp(2), dp(1), dp(2), dp(4))
+        })
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
