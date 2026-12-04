@@ -93,6 +93,8 @@ class ReaderActivity : Activity(), ComicPageView.Listener {
     private var pendingAtEnd = false
     private var animating = false
     private var animatePages = true
+    private var showCardAfterPeek = false
+    private lateinit var cardButton: Button
     private var resumedAt = 0L
     private val seen = HashSet<Int>()
     private val cache = HashMap<Int, PageData>()
@@ -108,6 +110,7 @@ class ReaderActivity : Activity(), ComicPageView.Listener {
         index = prefs.getInt("page:$enUri", 0)
         offset = prefs.getInt("offset:$enUri", 0)
         animatePages = prefs.getBoolean("animate", true)
+        showCardAfterPeek = prefs.getBoolean("showCard", false)
         buildUi()
         applyBrightness(prefs.getInt("brightness", 0))
         hideSystemUi()
@@ -297,6 +300,8 @@ class ReaderActivity : Activity(), ComicPageView.Listener {
     }
 
     override fun onRegionPicked(region: RectF, hadTranslation: Boolean) {
+        // Türkçe sayfası olan yerde kart isteğe bağlı; Türkçesi yoksa çeviri için kart her zaman açılır
+        if (hadTranslation && !showCardAfterPeek) return
         val p = pageView.currentPage() ?: return
         main.removeCallbacks(hideCard)
         cardRegion = region
@@ -569,7 +574,11 @@ class ReaderActivity : Activity(), ComicPageView.Listener {
             nightOverlay.visibility = if (on) View.VISIBLE else View.GONE
             prefs.edit().putBoolean("night", on).apply(); updateButtons()
         }
-        listOf(trButton, holdButton, fitButton, panelButton, dirButton, animButton, nightButton).forEach { buttons.addView(it) }
+        cardButton = smallButton {
+            showCardAfterPeek = !showCardAfterPeek
+            prefs.edit().putBoolean("showCard", showCardAfterPeek).apply(); updateButtons()
+        }
+        listOf(trButton, holdButton, cardButton, fitButton, panelButton, dirButton, animButton, nightButton).forEach { buttons.addView(it) }
         val scroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(buttons) }
 
         val brightRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -619,6 +628,7 @@ class ReaderActivity : Activity(), ComicPageView.Listener {
         trButton.text = if (pageView.showTurkish) "Sayfa: Türkçe" else "Sayfa: İngilizce"
         trButton.isEnabled = hasTr
         holdButton.text = if (pageView.revealWholePage) "Basılı tut: Tüm sayfa" else "Basılı tut: Balon"
+        cardButton.text = if (showCardAfterPeek) "Kart: Açık" else "Kart: Kapalı"
         fitButton.text = when (pageView.fit) {
             ComicPageView.Fit.PAGE -> "Sığdır: Sayfa"
             ComicPageView.Fit.WIDTH -> "Sığdır: Genişlik"
