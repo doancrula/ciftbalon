@@ -73,25 +73,32 @@ class MainActivity : Activity() {
             val badge = cell.getChildAt(2) as TextView
             val bottom = cell.getChildAt(3) as LinearLayout
             val name = bottom.getChildAt(0) as TextView
-            val progress = bottom.getChildAt(1) as ProgressBar
+            val langs = bottom.getChildAt(1) as TextView
+            val progress = bottom.getChildAt(2) as ProgressBar
 
             val key = row.en.uri.toString()
             cell.tag = key
             name.text = Pairing.display(row.en.name)
             placeholder.text = Pairing.display(row.en.name)
-            badge.visibility = if (row.tr != null) View.VISIBLE else View.GONE
+
+            // Dil durumu: iki sürüm de varsa yeşil tik, sadece biri varsa gri
+            val isTrOnly = row.tr == null && Pairing.isTurkish(row.en.name)
+            when {
+                row.tr != null -> { langs.text = "✓ EN  ✓ TR"; langs.setTextColor(0xFF7CE38B.toInt()) }
+                isTrOnly -> { langs.text = "✓ TR  · EN yok"; langs.setTextColor(0xFFAAAAAA.toInt()) }
+                else -> { langs.text = "✓ EN  · TR yok"; langs.setTextColor(0xFFAAAAAA.toInt()) }
+            }
 
             val page = prefs.getInt("page:$key", -1)
             val total = prefs.getInt("count:$key", 0)
+            badge.text = "Bitti ✓"
+            badge.visibility = if (page >= 0 && total > 0 && page + 1 >= total) View.VISIBLE else View.GONE
             if (page >= 0 && total > 0) {
                 progress.visibility = View.VISIBLE
                 progress.max = total
                 progress.progress = page + 1
-                if (page + 1 >= total) badge.apply { visibility = View.VISIBLE; text = if (row.tr != null) "TR ✓" else "✓" }
-                else badge.text = "TR"
             } else {
                 progress.visibility = View.INVISIBLE
-                badge.text = "TR"
             }
 
             val b = covers.get(key)
@@ -139,6 +146,10 @@ class MainActivity : Activity() {
                 setTextColor(Color.WHITE); textSize = 11f; maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
                 setPadding(dp(5), dp(3), dp(5), dp(3))
+            })
+            addView(TextView(context).apply {
+                textSize = 11f
+                setPadding(dp(5), 0, dp(5), dp(3))
             })
             addView(ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
                 isIndeterminate = false
