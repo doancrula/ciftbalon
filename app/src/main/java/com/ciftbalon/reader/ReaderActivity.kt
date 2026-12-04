@@ -413,7 +413,7 @@ class ReaderActivity : Activity(), ComicPageView.Listener {
         }
         val itemH = dp(170)
         grid.adapter = object : BaseAdapter() {
-            override fun getCount() = count
+            override fun getCount(): Int = this@ReaderActivity.count
             override fun getItem(position: Int) = position
             override fun getItemId(position: Int) = position.toLong()
             override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
