@@ -14,7 +14,7 @@
         android:allowBackup="true"
         android:icon="@android:drawable/ic_menu_gallery"
         android:label="ÇiftBalon"
-        android:theme="@android:style/Theme.Material">
+        android:theme="@style/AppTheme">
 
         <activity
             android:name=".MainActivity"

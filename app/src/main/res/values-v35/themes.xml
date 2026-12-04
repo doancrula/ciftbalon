@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 15+: içerik üst çubuğun / alt gezinme çubuğunun altına girmesin -->
+    <style name="AppTheme" parent="@android:style/Theme.Material">
+        <item name="android:windowOptOutEdgeToEdgeEnforcement">true</item>
+    </style>
+</resources>

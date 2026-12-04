@@ -82,7 +82,8 @@ object Pairing {
     private val EN_TAG = Regex("\\s*[\\[(](en|eng|english)[\\])]", RegexOption.IGNORE_CASE)
 
     /** Ekranda gösterilecek ad: uzantı ve [EN] etiketi olmadan. */
-    fun display(name: String) = name.replace(EXT, "").replace(EN_TAG, "").trim()
+    fun display(name: String) = name.replace(EXT, "").replace(EN_TAG, "").replace(EN, " ")
+        .trim(' ', '-', '_', '.').replace(Regex("\\s+"), " ")
     private val TR = Regex("(^|[\\s._\\-\\[(])(tr|türkçe|turkce|turkish)(?=[\\s._\\-\\])]|$)", RegexOption.IGNORE_CASE)
     private val EN = Regex("(^|[\\s._\\-\\[(])(en|eng|english|ingilizce|i̇ngilizce)(?=[\\s._\\-\\])]|$)", RegexOption.IGNORE_CASE)
     private val NON_ALNUM = Regex("[^\\p{L}\\p{N}]+")
